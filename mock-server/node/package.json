@@ -1,0 +1,26 @@
+{
+  "name": "@uapi/mock-server",
+  "version": "0.1.0",
+  "description": "Schema-driven mock server: serves realistic, deterministic fake responses from an OpenAPI 3 spec.",
+  "type": "module",
+  "bin": {
+    "uapi-mock": "bin/mock-server.js"
+  },
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "files": ["bin", "src"],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node bin/mock-server.js ../shared/bookstore.openapi.yaml",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "yaml": "^2.8.0"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,348 @@
+openapi: 3.1.0
+info:
+  title: Bookstore API
+  version: 1.0.0
+  description: >
+    Example spec used by the mock server tests. It exercises auth, path/query
+    validation, allOf/readOnly/writeOnly, recursive schemas, named examples,
+    non-JSON responses and a server base path.
+servers:
+  - url: http://localhost:4010/api/v1
+tags:
+  - name: auth
+  - name: books
+  - name: users
+paths:
+  /health:
+    get:
+      operationId: health
+      responses:
+        "200":
+          description: Service is up
+          content:
+            application/json:
+              example:
+                status: ok
+
+  /auth/login:
+    post:
+      operationId: login
+      tags: [auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Logged in
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Token"
+        "401":
+          description: Bad credentials
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                code: invalid_credentials
+                message: Email or password is incorrect
+
+  /books:
+    get:
+      operationId: listBooks
+      tags: [books]
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - name: genre
+          in: query
+          schema:
+            $ref: "#/components/schemas/Genre"
+        - name: q
+          in: query
+          schema: { type: string }
+        - name: ids
+          in: query
+          style: form
+          explode: false
+          schema:
+            type: array
+            items: { type: integer }
+      responses:
+        "200":
+          description: A page of books
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BookPage"
+    post:
+      operationId: createBook
+      tags: [books]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BookInput"
+      responses:
+        "201":
+          description: Created
+          headers:
+            Location:
+              schema: { type: string, format: uri }
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Book"
+        "422":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ValidationError"
+
+  /books/{bookId}:
+    parameters:
+      - name: bookId
+        in: path
+        required: true
+        schema: { type: integer, minimum: 1 }
+    get:
+      operationId: getBook
+      tags: [books]
+      responses:
+        "200":
+          description: The book
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Book"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                notFound:
+                  value:
+                    code: not_found
+                    message: Book not found
+                deleted:
+                  value:
+                    code: gone
+                    message: Book was deleted
+    patch:
+      operationId: updateBook
+      tags: [books]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BookPatch"
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Book"
+    delete:
+      operationId: deleteBook
+      tags: [books]
+      security:
+        - bearerAuth: []
+      responses:
+        "204":
+          description: Deleted
+
+  /users/me:
+    get:
+      operationId: getMe
+      tags: [users]
+      security:
+        - bearerAuth: []
+        - apiKey: []
+      responses:
+        "200":
+          description: Current user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+
+  /categories:
+    get:
+      operationId: listCategories
+      responses:
+        "200":
+          description: Category tree
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Category"
+
+  /reports/{reportId}.csv:
+    get:
+      operationId: downloadReport
+      parameters:
+        - name: reportId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: CSV report
+          content:
+            text/csv:
+              example: "id,title\n1,Dune\n"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    apiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+
+  schemas:
+    Genre:
+      type: string
+      enum: [fiction, non-fiction, science, history, fantasy]
+
+    Author:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        email: { type: string, format: email }
+        website: { type: string, format: uri }
+
+    BookInput:
+      type: object
+      required: [title, authorId, genre, price]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 120 }
+        authorId: { type: integer, minimum: 1 }
+        genre:
+          $ref: "#/components/schemas/Genre"
+        price: { type: number, minimum: 0, maximum: 1000 }
+        isbn: { type: string }
+        tags:
+          type: array
+          maxItems: 5
+          uniqueItems: true
+          items: { type: string }
+        publishedOn: { type: string, format: date }
+
+    Book:
+      allOf:
+        - $ref: "#/components/schemas/BookInput"
+        - type: object
+          required: [id, createdAt]
+          properties:
+            id: { type: integer, readOnly: true }
+            author:
+              $ref: "#/components/schemas/Author"
+            rating: { type: number, minimum: 0, maximum: 5 }
+            coverUrl: { type: string, format: uri }
+            createdAt: { type: string, format: date-time, readOnly: true }
+
+    BookPatch:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        title: { type: string, minLength: 1, maxLength: 120 }
+        price: { type: number, minimum: 0 }
+        genre:
+          $ref: "#/components/schemas/Genre"
+
+    BookPage:
+      type: object
+      required: [data, page, total]
+      properties:
+        data:
+          type: array
+          maxItems: 3
+          items:
+            $ref: "#/components/schemas/Book"
+        page: { type: integer }
+        pageSize: { type: integer }
+        total: { type: integer }
+
+    User:
+      type: object
+      required: [id, username, email]
+      properties:
+        id: { type: string, format: uuid }
+        username: { type: string }
+        email: { type: string, format: email }
+        firstName: { type: string }
+        lastName: { type: string }
+        password: { type: string, writeOnly: true }
+        role: { type: string, enum: [reader, admin] }
+        avatarUrl: { type: string }
+        createdAt: { type: string, format: date-time }
+
+    Category:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        children:
+          type: array
+          items:
+            $ref: "#/components/schemas/Category"
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, minLength: 8, writeOnly: true }
+
+    Token:
+      type: object
+      required: [accessToken, tokenType, expiresIn]
+      properties:
+        accessToken: { type: string }
+        tokenType: { type: string, const: Bearer }
+        expiresIn: { type: integer, example: 3600 }
+
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+
+    ValidationError:
+      type: object
+      properties:
+        detail:
+          type: array
+          items:
+            type: object
+            properties:
+              loc:
+                type: array
+                items: { type: string }
+              msg: { type: string }

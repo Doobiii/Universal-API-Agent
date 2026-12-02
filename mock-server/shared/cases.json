@@ -1,0 +1,231 @@
+{
+  "spec": "bookstore.openapi.yaml",
+  "note": "Conformance cases run by BOTH the Node and Python test suites. Bodies are given as JSON values; bodyText sends raw text.",
+  "cases": [
+    {
+      "name": "static example is returned as-is",
+      "request": { "method": "GET", "path": "/health" },
+      "expect": { "status": 200, "headers": { "x-mock-response": "example" }, "bodyEquals": { "status": "ok" } }
+    },
+    {
+      "name": "generated list response",
+      "request": { "method": "GET", "path": "/books" },
+      "expect": { "status": 200, "headers": { "x-mock-response": "generated", "content-type": "application/json" }, "bodyHas": ["data", "page", "total"] }
+    },
+    {
+      "name": "server base path is accepted",
+      "request": { "method": "GET", "path": "/api/v1/books" },
+      "expect": { "status": 200, "bodyHas": ["data"] }
+    },
+    {
+      "name": "query below minimum is rejected",
+      "request": { "method": "GET", "path": "/books", "query": [["limit", "0"]] },
+      "expect": { "status": 400, "headers": { "x-mock-error": "true" }, "errors": [{ "location": "query", "path": "limit" }] }
+    },
+    {
+      "name": "query of wrong type is rejected",
+      "request": { "method": "GET", "path": "/books", "query": [["limit", "abc"]] },
+      "expect": { "status": 400, "errors": [{ "location": "query", "path": "limit" }] }
+    },
+    {
+      "name": "enum query is enforced",
+      "request": { "method": "GET", "path": "/books", "query": [["genre", "poetry"]] },
+      "expect": { "status": 400, "errors": [{ "location": "query", "path": "genre" }] }
+    },
+    {
+      "name": "comma-separated array query (explode=false)",
+      "request": { "method": "GET", "path": "/books", "query": [["ids", "1,2,3"], ["genre", "science"]] },
+      "expect": { "status": 200 }
+    },
+    {
+      "name": "array query items are validated",
+      "request": { "method": "GET", "path": "/books", "query": [["ids", "1,x"]] },
+      "expect": { "status": 400, "errors": [{ "location": "query", "path": "ids[1]" }] }
+    },
+    {
+      "name": "path parameter is echoed into the generated body",
+      "request": { "method": "GET", "path": "/books/42" },
+      "expect": { "status": 200, "bodyPaths": { "id": 42 }, "bodyHas": ["title", "price", "createdAt"] }
+    },
+    {
+      "name": "invalid path parameter",
+      "request": { "method": "GET", "path": "/books/abc" },
+      "expect": { "status": 400, "errors": [{ "location": "path", "path": "bookId" }] }
+    },
+    {
+      "name": "Prefer code picks a documented error response and its first example",
+      "request": { "method": "GET", "path": "/books/42", "headers": { "prefer": "code=404" } },
+      "expect": { "status": 404, "headers": { "x-mock-response": "example:notFound" }, "bodyEquals": { "code": "not_found", "message": "Book not found" } }
+    },
+    {
+      "name": "Prefer example picks a named example",
+      "request": { "method": "GET", "path": "/books/42", "headers": { "prefer": "code=404, example=deleted" } },
+      "expect": { "status": 404, "bodyEquals": { "code": "gone", "message": "Book was deleted" } }
+    },
+    {
+      "name": "__code query override works like Prefer",
+      "request": { "method": "GET", "path": "/books/42", "query": [["__code", "404"]] },
+      "expect": { "status": 404, "bodyPaths": { "code": "not_found" } }
+    },
+    {
+      "name": "undocumented status code is a mock error",
+      "request": { "method": "GET", "path": "/books/42", "headers": { "prefer": "code=418" } },
+      "expect": { "status": 500, "headers": { "x-mock-error": "true" } }
+    },
+    {
+      "name": "missing credentials",
+      "request": { "method": "POST", "path": "/books", "body": { "title": "Dune", "authorId": 1, "genre": "fiction", "price": 9.99 } },
+      "expect": { "status": 401, "headers": { "x-mock-error": "true" } }
+    },
+    {
+      "name": "valid create echoes request fields and drops nothing required",
+      "request": {
+        "method": "POST",
+        "path": "/books",
+        "headers": { "authorization": "Bearer abc", "content-type": "application/json" },
+        "body": { "title": "Dune", "authorId": 7, "genre": "fiction", "price": 9.99 }
+      },
+      "expect": { "status": 201, "headers": { "x-mock-response": "generated" }, "bodyPaths": { "title": "Dune", "authorId": 7, "price": 9.99 }, "bodyHas": ["id", "createdAt"], "headerPresent": ["location"] }
+    },
+    {
+      "name": "invalid body uses 422 because the operation documents it",
+      "request": {
+        "method": "POST",
+        "path": "/books",
+        "headers": { "authorization": "Bearer abc", "content-type": "application/json" },
+        "body": { "authorId": 7, "genre": "fiction", "price": -5 }
+      },
+      "expect": { "status": 422, "errors": [{ "location": "body", "path": "$.title" }, { "location": "body", "path": "$.price" }] }
+    },
+    {
+      "name": "readOnly fields are not required in requests",
+      "request": {
+        "method": "POST",
+        "path": "/books",
+        "headers": { "authorization": "Bearer abc", "content-type": "application/json" },
+        "body": { "title": "Emma", "authorId": 2, "genre": "fiction", "price": 5, "tags": ["classic", "romance"] }
+      },
+      "expect": { "status": 201 }
+    },
+    {
+      "name": "uniqueItems is enforced",
+      "request": {
+        "method": "POST",
+        "path": "/books",
+        "headers": { "authorization": "Bearer abc", "content-type": "application/json" },
+        "body": { "title": "Emma", "authorId": 2, "genre": "fiction", "price": 5, "tags": ["a", "a"] }
+      },
+      "expect": { "status": 422, "errors": [{ "location": "body", "path": "$.tags" }] }
+    },
+    {
+      "name": "malformed JSON",
+      "request": {
+        "method": "POST",
+        "path": "/books",
+        "headers": { "authorization": "Bearer abc", "content-type": "application/json" },
+        "bodyText": "{\"title\": "
+      },
+      "expect": { "status": 400, "headers": { "x-mock-error": "true" } }
+    },
+    {
+      "name": "unsupported content type",
+      "request": {
+        "method": "POST",
+        "path": "/books",
+        "headers": { "authorization": "Bearer abc", "content-type": "text/plain" },
+        "bodyText": "hello"
+      },
+      "expect": { "status": 415 }
+    },
+    {
+      "name": "missing required body",
+      "request": { "method": "POST", "path": "/books", "headers": { "authorization": "Bearer abc" } },
+      "expect": { "status": 422, "errors": [{ "location": "body", "path": "$" }] }
+    },
+    {
+      "name": "additionalProperties false on PATCH (no 422 documented, so 400)",
+      "request": {
+        "method": "PATCH",
+        "path": "/books/1",
+        "headers": { "authorization": "Bearer abc", "content-type": "application/json" },
+        "body": { "foo": 1 }
+      },
+      "expect": { "status": 400, "errors": [{ "location": "body", "path": "$.foo" }] }
+    },
+    {
+      "name": "PATCH echoes the changed field",
+      "request": {
+        "method": "PATCH",
+        "path": "/books/3",
+        "headers": { "authorization": "Bearer abc", "content-type": "application/json" },
+        "body": { "price": 12.5 }
+      },
+      "expect": { "status": 200, "bodyPaths": { "id": 3, "price": 12.5 } }
+    },
+    {
+      "name": "204 has no body",
+      "request": { "method": "DELETE", "path": "/books/1", "headers": { "authorization": "Bearer abc" } },
+      "expect": { "status": 204, "bodyEmpty": true }
+    },
+    {
+      "name": "alternative security requirement (API key) is accepted",
+      "request": { "method": "GET", "path": "/users/me", "headers": { "x-api-key": "k" } },
+      "expect": { "status": 200, "bodyHas": ["id", "username", "email"], "bodyLacks": ["password"] }
+    },
+    {
+      "name": "Basic auth does not satisfy a bearer requirement",
+      "request": { "method": "GET", "path": "/users/me", "headers": { "authorization": "Basic dTpw" } },
+      "expect": { "status": 401 }
+    },
+    {
+      "name": "recursive schema terminates",
+      "request": { "method": "GET", "path": "/categories" },
+      "expect": { "status": 200, "bodyIsArray": true }
+    },
+    {
+      "name": "const is honoured and schema examples are used",
+      "request": {
+        "method": "POST",
+        "path": "/auth/login",
+        "headers": { "content-type": "application/json" },
+        "body": { "email": "a@example.com", "password": "secret123" }
+      },
+      "expect": { "status": 200, "bodyPaths": { "tokenType": "Bearer", "expiresIn": 3600 }, "bodyHas": ["accessToken"] }
+    },
+    {
+      "name": "format email is validated",
+      "request": {
+        "method": "POST",
+        "path": "/auth/login",
+        "headers": { "content-type": "application/json" },
+        "body": { "email": "not-an-email", "password": "secret123" }
+      },
+      "expect": { "status": 400, "errors": [{ "location": "body", "path": "$.email" }] }
+    },
+    {
+      "name": "literal text around a path parameter + non-JSON media type",
+      "request": { "method": "GET", "path": "/reports/7.csv" },
+      "expect": { "status": 200, "headers": { "content-type": "text/csv" }, "bodyText": "id,title\n1,Dune\n" }
+    },
+    {
+      "name": "wrong method on a known path",
+      "request": { "method": "PUT", "path": "/books/1" },
+      "expect": { "status": 405, "headers": { "allow": "GET, DELETE, PATCH" } }
+    },
+    {
+      "name": "unknown path",
+      "request": { "method": "GET", "path": "/nope" },
+      "expect": { "status": 404, "headers": { "x-mock-error": "true" } }
+    },
+    {
+      "name": "CORS preflight",
+      "request": { "method": "OPTIONS", "path": "/books", "headers": { "origin": "http://localhost:5173", "access-control-request-method": "POST" } },
+      "expect": { "status": 204, "headers": { "access-control-allow-origin": "*" } }
+    },
+    {
+      "name": "admin route listing",
+      "request": { "method": "GET", "path": "/__mock/routes" },
+      "expect": { "status": 200, "bodyIsArray": true }
+    }
+  ]
+}

@@ -1,0 +1,158 @@
+"""Export the normalized contract as OpenAPI 3.1 (FR-12).
+
+Provenance and source locations are kept as `x-uapi-*` extensions so other
+tools ignore them while uapi can round-trip them. Endpoints from routers that
+are never mounted are left out (they are not reachable), but the explorer
+still lists them.
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+
+import yaml
+
+from . import __version__
+
+# Security scheme objects for scheme kinds that static adapters emit by name.
+_BUILTIN_SCHEMES = {
+    "bearer": {"type": "http", "scheme": "bearer"},
+    "basic": {"type": "http", "scheme": "basic"},
+    "apiKey": {"type": "apiKey", "in": "header", "name": "X-API-Key"},
+    "cookie": {"type": "apiKey", "in": "cookie", "name": "session"},
+}
+
+
+def _op_id(ep: dict, used: set[str]) -> str:
+    base = ep.get("operationId") or re.sub(
+        r"[^A-Za-z0-9]+", "_", f"{ep['method'].lower()}_{ep['path']}").strip("_")
+    oid, n = base, 2
+    while oid in used:
+        oid, n = f"{base}_{n}", n + 1
+    used.add(oid)
+    return oid
+
+
+def _content(ct: str | None, schema) -> dict:
+    media = {}
+    if schema is not None:
+        media["schema"] = copy.deepcopy(schema)
+    return {ct or "application/json": media}
+
+
+def to_openapi(endpoints: list[dict], components: dict, *, title: str, version: str = "0.0.0",
+               servers: list[str] | None = None, include_unmounted: bool = False) -> dict:
+    sec_schemes = copy.deepcopy(components.get("securitySchemes") or {})
+    paths: dict[str, dict] = {}
+    used_ids: set[str] = set()
+    tags: list[str] = []
+
+    for ep in endpoints:
+        if not ep.get("mounted", True) and not include_unmounted:
+            continue
+        op: dict = {}
+        if ep.get("tags"):
+            op["tags"] = list(ep["tags"])
+            tags.extend(ep["tags"])
+        if ep.get("summary"):
+            op["summary"] = ep["summary"]
+        if ep.get("description"):
+            op["description"] = ep["description"]
+        op["operationId"] = _op_id(ep, used_ids)
+        if ep.get("deprecated"):
+            op["deprecated"] = True
+
+        params = []
+        for p in ep.get("parameters", []):
+            q = {"name": p["name"], "in": p["in"], "required": bool(p.get("required") or p["in"] == "path"),
+                 "schema": copy.deepcopy(p.get("schema") or {})}
+            for k in ("description", "style", "explode"):
+                if k in p:
+                    q[k] = p[k]
+            if p.get("provenance"):
+                q["x-uapi-provenance"] = p["provenance"]
+            params.append(q)
+        if params:
+            op["parameters"] = params
+
+        rb = ep.get("requestBody")
+        if rb:
+            body = {"required": bool(rb.get("required")), "content": _content(rb.get("contentType"), rb.get("schema"))}
+            if rb.get("description"):
+                body["description"] = rb["description"]
+            if rb.get("provenance"):
+                body["x-uapi-provenance"] = rb["provenance"]
+            op["requestBody"] = body
+
+        responses = {}
+        for code, r in sorted(ep.get("responses", {}).items(), key=lambda kv: kv[0]):
+            out = {"description": r.get("description") or _default_description(code)}
+            if r.get("schema") is not None or r.get("contentType"):
+                out["content"] = _content(r.get("contentType"), r.get("schema"))
+            if r.get("headers"):
+                out["headers"] = copy.deepcopy(r["headers"])
+            if r.get("provenance"):
+                out["x-uapi-provenance"] = r["provenance"]
+            responses[code] = out
+        op["responses"] = responses or {"default": {"description": "Unknown response"}}
+
+        auth = ep.get("auth")
+        if auth is not None:
+            if auth.get("schemes"):
+                reqs = []
+                for s in auth["schemes"]:
+                    if s not in sec_schemes:
+                        sec_schemes[s] = copy.deepcopy(_BUILTIN_SCHEMES.get(s, {"type": "http", "scheme": "bearer"}))
+                    reqs.append({s: []})
+                if not auth.get("required", True):
+                    reqs.append({})
+                op["security"] = reqs
+            elif not auth.get("required"):
+                op["security"] = []
+            op["x-uapi-auth-provenance"] = auth.get("provenance")
+
+        src = ep.get("source") or {}
+        if src.get("file"):
+            op["x-uapi-source"] = f"{src['file']}:{src.get('line')}" if src.get("line") else src["file"]
+        if ep.get("conditional"):
+            op["x-uapi-conditional"] = True
+        if ep.get("service"):
+            op["x-uapi-service"] = ep["service"]
+        if ep.get("warnings"):
+            op["x-uapi-warnings"] = list(ep["warnings"])
+        paths.setdefault(ep["path"], {})[ep["method"].lower()] = op
+
+    doc = {
+        "openapi": "3.1.0",
+        "info": {"title": title, "version": version,
+                 "description": f"Generated by uapi {__version__}. Fields marked "
+                                "x-uapi-provenance: inferred come from static heuristics and may be incomplete."},
+    }
+    if servers:
+        doc["servers"] = [{"url": s} for s in servers]
+    if tags:
+        doc["tags"] = [{"name": t} for t in dict.fromkeys(tags)]
+    doc["paths"] = paths
+    comp = {}
+    if components.get("schemas"):
+        comp["schemas"] = copy.deepcopy(components["schemas"])
+    if sec_schemes:
+        comp["securitySchemes"] = sec_schemes
+    if comp:
+        doc["components"] = comp
+    return doc
+
+
+def _default_description(code: str) -> str:
+    return {"200": "OK", "201": "Created", "202": "Accepted", "204": "No Content",
+            "400": "Bad Request", "401": "Unauthorized", "403": "Forbidden", "404": "Not Found",
+            "409": "Conflict", "422": "Validation Error", "500": "Internal Server Error",
+            "default": "Unexpected response"}.get(str(code), "Response")
+
+
+def dump(doc: dict, fmt: str = "json") -> str:
+    if fmt == "yaml":
+        return yaml.safe_dump(doc, sort_keys=False, allow_unicode=True)
+    import json
+    return json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
