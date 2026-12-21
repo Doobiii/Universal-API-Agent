@@ -111,6 +111,26 @@ def _string_value(node: ts.Node | None) -> str | None:
     return None
 
 
+# res.type('csv') takes an extension or a full MIME type, like Express.
+_MIME_SHORTHANDS = {
+    "json": "application/json", "html": "text/html", "htm": "text/html", "text": "text/plain",
+    "txt": "text/plain", "csv": "text/csv", "xml": "application/xml", "js": "text/javascript",
+    "css": "text/css", "pdf": "application/pdf", "png": "image/png", "jpg": "image/jpeg",
+    "jpeg": "image/jpeg", "svg": "image/svg+xml", "yaml": "application/yaml", "yml": "application/yaml",
+    "bin": "application/octet-stream",
+}
+
+
+def _mime_type(value: str | None) -> str | None:
+    """'csv' / '.csv' / 'text/csv; charset=utf-8' -> 'text/csv'. None if unknown or not a literal."""
+    if not value:
+        return None
+    value = value.split(";")[0].strip().lower()
+    if "/" in value:
+        return value
+    return _MIME_SHORTHANDS.get(value.lstrip("."))
+
+
 def _args(call: ts.Node) -> list[ts.Node]:
     args = call.child_by_field_name("arguments")
     if args is None:
@@ -819,6 +839,7 @@ class _FileParser:
         if prop not in ("json", "send", "sendStatus", "end", "jsonp", "redirect", "render", "sendFile"):
             return False
         status = None
+        explicit_type = None  # res.type('csv') / res.set('Content-Type', ...) earlier in the chain
         cur = obj_u
         for _ in range(8):
             if cur.type == "identifier":
@@ -828,10 +849,15 @@ class _FileParser:
             inner = _member_parts(_unwrap(cur.child_by_field_name("function")) or cur)
             if inner is None:
                 return False
+            a = _args(cur)
             if inner[1] == "status" and status is None:
-                a = _args(cur)
                 if a and _unwrap(a[0]).type == "number":
                     status = _txt(_unwrap(a[0]))
+            elif inner[1] in ("type", "contentType") and explicit_type is None and a:
+                explicit_type = _mime_type(_string_value(a[0]))
+            elif inner[1] in ("set", "header", "setHeader") and explicit_type is None and len(a) >= 2:
+                if (_string_value(a[0]) or "").lower() == "content-type":
+                    explicit_type = _mime_type(_string_value(a[1]))
             cur = _unwrap(inner[0])
         f = self._frame_for(_txt(cur), "res") if cur.type == "identifier" else None
         if f is None:
@@ -856,6 +882,10 @@ class _FileParser:
                 resp["schema"] = schema
         elif prop == "render":
             resp["contentType"] = "text/html"
+        if explicit_type and prop not in ("sendStatus", "redirect"):
+            resp["contentType"] = explicit_type
+            if "schema" in resp and not explicit_type.endswith("json"):
+                resp["schema"] = {"type": "string"}
         status = status or "200"
         responses = f.info.setdefault("responses", {})
         prev = responses.get(status)

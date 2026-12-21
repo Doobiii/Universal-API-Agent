@@ -18,6 +18,12 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[test]"
 
 This needs Python 3.10 or newer. Every dependency ships prebuilt wheels, so no compiler is needed.
 
+The `uapi` command is installed inside `.venv`. Activate it in each new terminal, or you get `command not found: uapi`:
+
+```bash
+source /path/to/agent/.venv/bin/activate
+```
+
 ## Quick start
 
 ```bash
@@ -27,6 +33,35 @@ uapi list                                   # endpoints, 🔒 = auth required
 uapi serve                                  # explorer at http://127.0.0.1:4600
 uapi export -f yaml -o openapi.yaml         # OpenAPI 3.1
 ```
+
+## Try it end to end with the mock server
+
+No backend of your own yet? Use the [mock server](../mock-server/README.md) as the backend and a sample app from `tests/fixtures/` as the code to scan. Run these from the repository root, in two terminals.
+
+**Terminal 1: start the mock server** (a fake backend on http://127.0.0.1:4010; keep it running)
+
+```bash
+cd mock-server/node
+npm install
+node bin/mock-server.js ../shared/bookstore.openapi.yaml
+```
+
+**Terminal 2: scan a copy of a sample app, then open the explorer**
+
+```bash
+source agent/.venv/bin/activate
+cp -R agent/tests/fixtures/fastapi_app ~/uapi-try   # or express_app
+cd ~/uapi-try
+uapi init --target http://127.0.0.1:4010   # scans the code and imports the mock's spec
+uapi list                                  # fastapi_app: 36 endpoints (27 from the code + 10 from the mock; /health is in both)
+uapi serve                                 # explorer at http://127.0.0.1:4600
+```
+
+Work on a copy: `init` writes a `.universal-api/` folder into the scanned project.
+
+In the explorer, open `GET /books/{bookId}`, enter `42` and send. You should get a 200 with `id: 42` and a passing schema check. The mock's own README lists more requests to try.
+
+If a port is already in use, an earlier server is still running. Find it with `lsof -iTCP:4010 -sTCP:LISTEN` (or `:4600`) and stop it with `kill <PID>`.
 
 ## Commands
 
@@ -87,6 +122,11 @@ The explorer can send real HTTP requests, so it defends against misuse:
 
 ## Tests
 
+Run the tests before every commit:
+
 ```bash
+cd "/Users/user/Desktop/Universal API Agent/agent"
 .venv/bin/python -m pytest -q
 ```
+
+Commit only when it ends with `28 passed`. If anything fails, fix it first.
