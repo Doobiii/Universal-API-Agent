@@ -31,6 +31,7 @@ PROBE_PATHS = (
     "/v2/api-docs",
     "/docs/openapi.json",
     "/api/v1/openapi.json",
+    "/__mock/spec",  # uapi's own mock server (mock-server/)
 )
 MAX_SPEC_BYTES = 20_000_000
 

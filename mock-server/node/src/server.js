@@ -66,8 +66,7 @@ export async function startMockServer(source, {
   const app = createApp(() => engine, { delay, log });
 
   const server = await new Promise((resolve, reject) => {
-    const s = app.listen(port, host, () => resolve(s));
-    s.once('error', reject);
+    const s = app.listen(port, host, (err) => (err ? reject(err) : resolve(s)));
   });
 
   let watching = null;
